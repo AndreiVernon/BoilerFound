@@ -16,7 +16,7 @@
       <a class="brand" href="#/"><span class="brand-mark">BF</span>BoilerFound</a>
       <nav class="site-nav" aria-label="Main">
         <a href="#/report" data-nav="report">Report lost item</a>
-        <a href="#/reports" data-nav="reports">My reports</a>
+        <a href="#/reports" data-nav="reports" id="reports-link"><span class="nav-badge" id="match-badge" hidden></span>My reports</a>
       </nav>
       <span class="user-name" id="user-name"></span>
     </div>
@@ -25,6 +25,7 @@
   <footer class="site-footer">
     <div class="container">Made for the Purdue community</div>
   </footer>
+  <div class="notices" id="notices" aria-live="polite"></div>
   <div class="toast" id="toast" role="status"></div>
   <script src="app.js"></script>
 </body>

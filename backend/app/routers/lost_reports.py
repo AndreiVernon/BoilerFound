@@ -1,3 +1,4 @@
+from datetime import timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
@@ -23,6 +24,13 @@ router = APIRouter(prefix="/lost-reports", tags=["lost reports"])
 
 DB = Annotated[Session, Depends(get_db)]
 ImageStore = Annotated[LocalImageStore, Depends(get_image_store)]
+
+
+def get_match_delay(settings: Annotated[Settings, Depends(get_settings)]) -> timedelta:
+    return timedelta(seconds=settings.match_delay_seconds)
+
+
+MatchDelay = Annotated[timedelta, Depends(get_match_delay)]
 
 
 def _get_owned_report(db: Session, report_id: str, user: User) -> LostReport:
@@ -99,7 +107,7 @@ def get_lost_report_image(report_id: str, user: CurrentUser, db: DB, store: Imag
 
 
 @router.get("/{report_id}/matches", response_model=list[MatchRead])
-def list_matches(report_id: str, user: CurrentUser, db: DB):
+def list_matches(report_id: str, user: CurrentUser, db: DB, delay: MatchDelay):
     """FR-109 (placeholder scoring): found items that may be this report's lost item."""
     report = _get_owned_report(db, report_id, user)
     if report.status == ReportStatus.CLOSED or report.claimed_found_report_id:
@@ -113,28 +121,30 @@ def list_matches(report_id: str, user: CurrentUser, db: DB):
             created_at=item.created_at,
             image_url=f"/lost-reports/{report.id}/matches/{item.id}/image",
         )
-        for item in matching.find_matches(db, report)
+        for item in matching.find_matches(db, report, delay)
     ]
 
 
 @router.get("/{report_id}/matches/{found_report_id}/image", response_class=FileResponse)
-def get_match_image(report_id: str, found_report_id: str, user: CurrentUser, db: DB, store: ImageStore):
+def get_match_image(
+    report_id: str, found_report_id: str, user: CurrentUser, db: DB, store: ImageStore, delay: MatchDelay
+):
     report = _get_owned_report(db, report_id, user)
-    item = matching.get_match(db, report, found_report_id)
+    item = matching.get_match(db, report, found_report_id, delay)
     if item is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No matching item with that id")
     return _image_response(store, item.image_key)
 
 
 @router.post("/{report_id}/claim", response_model=LostReportRead)
-def claim_match(report_id: str, claim: ClaimRequest, user: CurrentUser, db: DB):
+def claim_match(report_id: str, claim: ClaimRequest, user: CurrentUser, db: DB, delay: MatchDelay):
     """Claim a matched found item by answering the finder's question. Success reveals the pickup location."""
     report = _get_owned_report(db, report_id, user)
     if report.status == ReportStatus.CLOSED:
         raise HTTPException(status.HTTP_409_CONFLICT, "This report is closed")
     if report.claimed_found_report_id:
         raise HTTPException(status.HTTP_409_CONFLICT, "An item has already been claimed for this report")
-    item = matching.get_match(db, report, claim.found_report_id)
+    item = matching.get_match(db, report, claim.found_report_id, delay)
     if item is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No matching item with that id")
     if item.answer and _normalize(claim.answer) != _normalize(item.answer):

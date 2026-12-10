@@ -5,6 +5,7 @@ callers only depend on it returning found reports ordered best match first.
 """
 
 import re
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -22,11 +23,14 @@ def _keywords(*texts: str) -> set[str]:
     return {word for word in words if len(word) > 2 and word not in _STOPWORDS}
 
 
-def find_matches(db: Session, lost: LostReport) -> list[FoundReport]:
+def find_matches(db: Session, lost: LostReport, delay: timedelta = timedelta()) -> list[FoundReport]:
     """Available found items sharing at least one description keyword, best match first.
 
     Location keywords only break ties, since many unrelated items are found in the same building.
+    Nothing matches until `delay` has passed since the report was submitted or last changed.
     """
+    if datetime.now(timezone.utc) - lost.updated_at < delay:
+        return []
     description_words = _keywords(lost.description)
     location_words = _keywords(lost.location)
     candidates = db.scalars(
@@ -45,5 +49,7 @@ def find_matches(db: Session, lost: LostReport) -> list[FoundReport]:
     return [item for *_, item in scored]
 
 
-def get_match(db: Session, lost: LostReport, found_report_id: str) -> FoundReport | None:
-    return next((item for item in find_matches(db, lost) if item.id == found_report_id), None)
+def get_match(
+    db: Session, lost: LostReport, found_report_id: str, delay: timedelta = timedelta()
+) -> FoundReport | None:
+    return next((item for item in find_matches(db, lost, delay) if item.id == found_report_id), None)

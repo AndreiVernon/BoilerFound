@@ -122,11 +122,84 @@ function pageHeader({ back, eyebrow, title, lede }) {
 function statusBadge(report) {
   if (report.status === 'closed') return '<span class="badge grey">Closed</span>';
   if (report.pickup_location) return '<span class="badge green">Ready for pickup</span>';
+  if (reportsWithNewMatches.has(report.id)) return '<span class="badge new">New match</span>';
   return '<span class="badge">Searching</span>';
 }
 
 function visibleMatches(report, matches) {
   return matches.filter(match => !dismissedMatches.has(`${report.id}:${match.id}`));
+}
+
+// ---------- Match notifications ----------
+
+// Open reports are checked for matches in the background on every page. A match the user hasn't
+// seen on its report page raises the badge on "My reports" and a notice in the corner.
+const MATCH_CHECK_MS = 2000;
+const SEEN_MATCHES_KEY = 'boilerfound.seenMatches';
+const seenMatches = new Set(JSON.parse(localStorage.getItem(SEEN_MATCHES_KEY) ?? '[]'));
+const notifiedMatches = new Set();
+const reportsWithNewMatches = new Set();
+const notices = document.querySelector('#notices');
+const matchBadge = document.querySelector('#match-badge');
+const reportsLink = document.querySelector('#reports-link');
+
+function markMatchesSeen(report, matches) {
+  for (const match of matches) seenMatches.add(`${report.id}:${match.id}`);
+  localStorage.setItem(SEEN_MATCHES_KEY, JSON.stringify([...seenMatches]));
+  reportsWithNewMatches.delete(report.id);
+  updateMatchAlerts();
+}
+
+function updateMatchAlerts() {
+  const count = reportsWithNewMatches.size;
+  matchBadge.hidden = !count;
+  matchBadge.textContent = count;
+  if (count) reportsLink.setAttribute('aria-label', `My reports, ${count} with new matches`);
+  else reportsLink.removeAttribute('aria-label');
+  for (const notice of notices.querySelectorAll('[data-notice]')) {
+    if (!reportsWithNewMatches.has(notice.dataset.notice)) notice.remove();
+  }
+}
+
+function showMatchNotice(report, match) {
+  notices.querySelector(`[data-notice="${report.id}"]`)?.remove();
+  notices.insertAdjacentHTML('beforeend', `
+    <div class="notice" data-notice="${report.id}">
+      <img class="notice-photo" data-src="${match.image_url}" alt="">
+      <div>
+        <strong>Possible match found</strong>
+        <p class="notice-text">A found item may match your report “${escapeHtml(report.description)}”.</p>
+        <button class="btn btn-primary" data-action="view-match" data-report="${report.id}">View match</button>
+      </div>
+      <button class="notice-close" data-action="close-notice" data-report="${report.id}" aria-label="Dismiss">×</button>
+    </div>`);
+  loadImages(notices.lastElementChild);
+}
+
+async function checkForMatches() {
+  const reports = await api('/lost-reports?status=open');
+  const results = await Promise.all(reports
+    .filter(report => !report.pickup_location)
+    .map(async report => [report, visibleMatches(report, await api(`/lost-reports/${report.id}/matches`))]));
+  reportsWithNewMatches.clear();
+  for (const [report, matches] of results) {
+    const unseen = matches.filter(match => !seenMatches.has(`${report.id}:${match.id}`));
+    if (!unseen.length) continue;
+    reportsWithNewMatches.add(report.id);
+    const unnotified = unseen.filter(match => !notifiedMatches.has(`${report.id}:${match.id}`));
+    for (const match of unnotified) notifiedMatches.add(`${report.id}:${match.id}`);
+    if (unnotified.length) showMatchNotice(report, unnotified[0]);
+  }
+  updateMatchAlerts();
+}
+
+async function watchForMatches() {
+  try {
+    await checkForMatches();
+  } catch {
+    // The server may be restarting; the next check tries again.
+  }
+  setTimeout(watchForMatches, MATCH_CHECK_MS);
 }
 
 // ---------- Pages ----------
@@ -265,6 +338,7 @@ async function reportDetailPage(reportId) {
         <p class="hint below-actions">Marking it picked up closes your report.</p>
       </div>`;
   } else if (matches.length) {
+    markMatchesSeen(report, matches);
     header = pageHeader({
       back, eyebrow: `${matches.length} possible ${matches.length === 1 ? 'match' : 'matches'}`, title: 'Is this yours?',
       lede: 'These found items look like what you described. Compare the photo and details before claiming one.',
@@ -464,6 +538,8 @@ const actions = {
   },
   close: ({ report }) => setReportStatus(report, 'closed', 'Report closed. Matching has stopped.'),
   reopen: ({ report }) => setReportStatus(report, 'open', 'Report reopened. Matching has resumed.'),
+  'view-match': ({ report }) => navigate(`#/reports/${report}`),
+  'close-notice': ({ report }) => notices.querySelector(`[data-notice="${report}"]`)?.remove(),
 };
 
 function photoProblem(file) {
@@ -593,3 +669,4 @@ api('/me')
   .catch(() => {});
 
 render();
+watchForMatches();

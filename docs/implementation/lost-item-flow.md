@@ -22,6 +22,18 @@ The report page shows one of four states:
 
 Photos come from authenticated image endpoints, so `app.js` fetches them with the `Authorization` header and displays them as blob URLs.
 
+## Match notifications
+
+Every 2 seconds, on every page, `app.js` fetches the open reports (`GET /lost-reports?status=open`) and the matches of each one not yet claimed. A match the user hasn't seen yet causes three things:
+
+- a red count on the top-left of "My reports": the number of reports with unseen matches;
+- a notice in the bottom-right corner with the found item's photo and a "View match" button; and
+- a "New match" status badge on that report in "My reports".
+
+A match counts as seen once its report page shows it, which clears the count and the notice. Seen match IDs are kept in `localStorage`, so a reload doesn't notify again. Closing a notice with × hides it but leaves the count.
+
+The backend setting `match_delay_seconds` (`BOILERFOUND_MATCH_DELAY_SECONDS`, default 0) withholds a report's matches until that many seconds after it was submitted or last changed. The demo sets it to 10, so a new umbrella report shows "Looking for matches" and then the notification.
+
 ## Configuration
 
 `API_BASE` (default `http://127.0.0.1:8000`) and `DEV_AUTH_TOKEN` (default `dev-token-alice`) at the top of `app.js` set the server and test user. There is no sign-in yet.
@@ -39,6 +51,8 @@ Photos come from authenticated image endpoints, so `app.js` fetches them with th
 - Wrong answers aren't rate-limited, so a determined guesser could keep trying.
 - In the demo data, the brand engraved on the found umbrella's handle is partly visible in its photo, which hints at the answer to the finder's question.
 - Every request is made as test user Alice.
+- Notifications come from polling, one request per open report every 2 seconds. Push (WebSocket or server-sent events) would replace it once real users exist. Seen state lives in the browser, so another browser notifies again.
+- The match delay only hides matches; nothing runs in the background. Editing, closing or reopening a report restarts the delay.
 
 ## Verification
 
